@@ -110,6 +110,39 @@ export async function initDatabase(): Promise<void> {
       FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
     );
   `);
+
+  await ensureManualFoldersTables(db);
+}
+
+let manualFoldersTablesChecked = false;
+
+async function ensureManualFoldersTables(db: SQLiteDatabase): Promise<void> {
+  if (manualFoldersTablesChecked) {
+    return;
+  }
+  await db.executeSql(`
+    CREATE TABLE IF NOT EXISTS manual_weeks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      week_number INTEGER NOT NULL,
+      week_label TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE(course_id, week_number),
+      FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+    );
+  `);
+  await db.executeSql(`
+    CREATE TABLE IF NOT EXISTS manual_dates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      week_number INTEGER NOT NULL,
+      date_key TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE(course_id, week_number, date_key),
+      FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+    );
+  `);
+  manualFoldersTablesChecked = true;
 }
 
 // ---------- Settings ----------
@@ -213,6 +246,7 @@ export async function getCoursesWithStats(
 ): Promise<CourseWithStats[]> {
   const db = await getDb();
   await ensureCategoryColumn(db);
+  await ensureManualFoldersTables(db);
   const whereClause = category ? 'WHERE c.category = ?' : '';
   const params = category ? [category] : [];
   const [res] = await db.executeSql(
@@ -226,7 +260,13 @@ export async function getCoursesWithStats(
       c.folder_layout,
       COALESCE(SUM(CASE WHEN r.resource_type = 'image' THEN 1 ELSE 0 END), 0) AS photo_count,
       COALESCE(SUM(CASE WHEN r.resource_type = 'pdf' THEN 1 ELSE 0 END), 0) AS pdf_count,
-      COUNT(DISTINCT r.week_number) AS week_count,
+      (
+        SELECT COUNT(*) FROM (
+          SELECT DISTINCT week_number FROM course_resources WHERE course_id = c.id
+          UNION
+          SELECT DISTINCT week_number FROM manual_weeks WHERE course_id = c.id
+        )
+      ) AS week_count,
       MAX(r.created_at) AS latest_updated_at
     FROM courses c
     LEFT JOIN course_resources r ON r.course_id = c.id
@@ -486,17 +526,57 @@ export async function deleteResource(resourceId: number): Promise<void> {
   }
 }
 
+export async function createManualWeek(
+  courseId: number,
+  weekNumber: number,
+  weekLabel?: string,
+): Promise<void> {
+  const db = await getDb();
+  await ensureManualFoldersTables(db);
+  const label = (weekLabel ?? '').trim() || `Week ${weekNumber}`;
+  await db.executeSql(
+    `INSERT OR IGNORE INTO manual_weeks (course_id, week_number, week_label, created_at)
+     VALUES (?, ?, ?, ?);`,
+    [courseId, weekNumber, label, Date.now()],
+  );
+}
+
+export async function createManualDate(
+  courseId: number,
+  weekNumber: number,
+  dateKey: string,
+  weekLabel?: string,
+): Promise<void> {
+  const db = await getDb();
+  await ensureManualFoldersTables(db);
+  await createManualWeek(courseId, weekNumber, weekLabel);
+  await db.executeSql(
+    `INSERT OR IGNORE INTO manual_dates (course_id, week_number, date_key, created_at)
+     VALUES (?, ?, ?, ?);`,
+    [courseId, weekNumber, dateKey, Date.now()],
+  );
+}
+
 export async function deleteWeekFolder(
   courseId: number,
   weekNumber: number,
 ): Promise<void> {
   const db = await getDb();
+  await ensureManualFoldersTables(db);
   const [res] = await db.executeSql(
     'SELECT file_path FROM course_resources WHERE course_id = ? AND week_number = ?;',
     [courseId, weekNumber],
   );
   await db.executeSql(
     'DELETE FROM course_resources WHERE course_id = ? AND week_number = ?;',
+    [courseId, weekNumber],
+  );
+  await db.executeSql(
+    'DELETE FROM manual_dates WHERE course_id = ? AND week_number = ?;',
+    [courseId, weekNumber],
+  );
+  await db.executeSql(
+    'DELETE FROM manual_weeks WHERE course_id = ? AND week_number = ?;',
     [courseId, weekNumber],
   );
   await ensureGeneratedPdfsTable(db);
@@ -519,13 +599,18 @@ export async function deleteDateFolder(
   dateKey: string,
 ): Promise<void> {
   const db = await getDb();
+  await ensureManualFoldersTables(db);
   const [res] = await db.executeSql(
-    'SELECT file_path FROM course_resources WHERE course_id = ? AND date_key = ?;',
-    [courseId, dateKey],
+    'SELECT file_path FROM course_resources WHERE course_id = ? AND week_number = ? AND date_key = ?;',
+    [courseId, weekNumber, dateKey],
   );
   await db.executeSql(
-    'DELETE FROM course_resources WHERE course_id = ? AND date_key = ?;',
-    [courseId, dateKey],
+    'DELETE FROM course_resources WHERE course_id = ? AND week_number = ? AND date_key = ?;',
+    [courseId, weekNumber, dateKey],
+  );
+  await db.executeSql(
+    'DELETE FROM manual_dates WHERE course_id = ? AND week_number = ? AND date_key = ?;',
+    [courseId, weekNumber, dateKey],
   );
   for (let i = 0; i < res.rows.length; i++) {
     const filePath = String(res.rows.item(i).file_path ?? '');
@@ -552,6 +637,7 @@ export async function getWeeksForCourse(
   courseId: number,
 ): Promise<WeekFolderGroup[]> {
   const db = await getDb();
+  await ensureManualFoldersTables(db);
   const [res] = await db.executeSql(
     `SELECT
        week_number,
@@ -567,11 +653,12 @@ export async function getWeeksForCourse(
     [courseId],
   );
 
-  const weeks: WeekFolderGroup[] = [];
+  const map = new Map<number, WeekFolderGroup>();
   for (let i = 0; i < res.rows.length; i++) {
     const row = res.rows.item(i);
-    weeks.push({
-      weekNumber: Number(row.week_number),
+    const wn = Number(row.week_number);
+    map.set(wn, {
+      weekNumber: wn,
       weekLabel: String(row.week_label),
       dateCount: Number(row.date_count) || 0,
       photoCount: Number(row.photo_count) || 0,
@@ -579,7 +666,49 @@ export async function getWeeksForCourse(
       latestAt: Number(row.latest_at) || 0,
     });
   }
-  return weeks;
+
+  const [manualRes] = await db.executeSql(
+    `SELECT week_number, week_label, created_at
+     FROM manual_weeks
+     WHERE course_id = ?;`,
+    [courseId],
+  );
+  for (let i = 0; i < manualRes.rows.length; i++) {
+    const row = manualRes.rows.item(i);
+    const wn = Number(row.week_number);
+    if (!map.has(wn)) {
+      map.set(wn, {
+        weekNumber: wn,
+        weekLabel: String(row.week_label),
+        dateCount: 0,
+        photoCount: 0,
+        pdfCount: 0,
+        latestAt: Number(row.created_at) || 0,
+      });
+    }
+  }
+
+  // Count distinct dates including empty manual date folders
+  const [dateCountRes] = await db.executeSql(
+    `SELECT week_number, COUNT(DISTINCT date_key) AS total_dates
+     FROM (
+       SELECT week_number, date_key FROM course_resources WHERE course_id = ?
+       UNION
+       SELECT week_number, date_key FROM manual_dates WHERE course_id = ?
+     )
+     GROUP BY week_number;`,
+    [courseId, courseId],
+  );
+  for (let i = 0; i < dateCountRes.rows.length; i++) {
+    const row = dateCountRes.rows.item(i);
+    const wn = Number(row.week_number);
+    const existing = map.get(wn);
+    if (existing) {
+      existing.dateCount = Number(row.total_dates) || existing.dateCount;
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => b.weekNumber - a.weekNumber);
 }
 
 export async function getDatesForWeek(
@@ -587,6 +716,7 @@ export async function getDatesForWeek(
   weekNumber: number,
 ): Promise<DateFolderGroup[]> {
   const db = await getDb();
+  await ensureManualFoldersTables(db);
   const [res] = await db.executeSql(
     `SELECT
        date_key,
@@ -603,11 +733,12 @@ export async function getDatesForWeek(
     [courseId, weekNumber],
   );
 
-  const dates: DateFolderGroup[] = [];
+  const map = new Map<string, DateFolderGroup>();
   for (let i = 0; i < res.rows.length; i++) {
     const row = res.rows.item(i);
-    dates.push({
-      dateKey: String(row.date_key),
+    const dk = String(row.date_key);
+    map.set(dk, {
+      dateKey: dk,
       weekNumber: Number(row.week_number),
       weekLabel: String(row.week_label),
       photoCount: Number(row.photo_count) || 0,
@@ -618,7 +749,32 @@ export async function getDatesForWeek(
       latestAt: Number(row.latest_at) || 0,
     });
   }
-  return dates;
+
+  const [manualRes] = await db.executeSql(
+    `SELECT date_key, created_at
+     FROM manual_dates
+     WHERE course_id = ? AND week_number = ?;`,
+    [courseId, weekNumber],
+  );
+  for (let i = 0; i < manualRes.rows.length; i++) {
+    const row = manualRes.rows.item(i);
+    const dk = String(row.date_key);
+    if (!map.has(dk)) {
+      map.set(dk, {
+        dateKey: dk,
+        weekNumber,
+        weekLabel: `Week ${weekNumber}`,
+        photoCount: 0,
+        pdfCount: 0,
+        previewImagePath: null,
+        latestAt: Number(row.created_at) || 0,
+      });
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) =>
+    b.dateKey.localeCompare(a.dateKey),
+  );
 }
 
 function mapResourceRows(rows: {

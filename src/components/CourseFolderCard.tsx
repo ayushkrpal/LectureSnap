@@ -9,12 +9,14 @@ interface Props {
   course: CourseWithStats;
   onPress: () => void;
   onLongPress?: () => void;
+  onDelete?: () => void;
 }
 
 export const CourseFolderCard: React.FC<Props> = ({
   course,
   onPress,
   onLongPress,
+  onDelete,
 }) => {
   const theme = useAppTheme();
 
@@ -47,7 +49,16 @@ export const CourseFolderCard: React.FC<Props> = ({
           style={[styles.iconBadge, {backgroundColor: `${course.color}18`}]}>
           <Icon name="folder-outline" size={20} color={course.color} />
         </View>
-        <Icon name="chevron-right" size={18} color={theme.textMuted} />
+        {onDelete ? (
+          <Pressable
+            onPress={onDelete}
+            hitSlop={10}
+            style={({pressed}) => ({opacity: pressed ? 0.5 : 1, padding: 2})}>
+            <Icon name="trash-can-outline" size={18} color={theme.textMuted} />
+          </Pressable>
+        ) : (
+          <Icon name="chevron-right" size={18} color={theme.textMuted} />
+        )}
       </View>
 
       <View style={styles.body}>

@@ -187,7 +187,7 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
   const openAddFolderModal = () => {
     setNewFolderName('');
     setNewFolderColor(pickCourseColor(folders.length));
-    setNewFolderLayout('normal');
+    setNewFolderLayout(isCourseMode ? 'course' : 'normal');
     setAddFolderVisible(true);
   };
 
@@ -208,7 +208,12 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
       return;
     }
     try {
-      await createCourse(trimmed, newFolderColor, 'other', newFolderLayout);
+      await createCourse(
+        trimmed,
+        newFolderColor,
+        isCourseMode ? 'course' : 'other',
+        isCourseMode ? 'course' : newFolderLayout,
+      );
       setAddFolderVisible(false);
       setNewFolderName('');
       await loadData();
@@ -248,11 +253,11 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
 
   return (
     <View style={[styles.container, {backgroundColor: theme.background}]}>
-      {isCourseMode && (
+      {isCourseMode && autoMode && (
         <View style={styles.captureWrap}>
           <CaptureActionBar
             onTakePhoto={() =>
-              navigation.navigate('Camera', {manualMode: !autoMode})
+              navigation.navigate('Camera', {manualMode: false})
             }
             onPickGallery={handleImportGallery}
             onImportPdf={handleImportPdf}
@@ -270,8 +275,8 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
         columnWrapperStyle={styles.gridRow}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
-          folders.length > 0 ? (
-            isCourseMode ? (
+          isCourseMode ? (
+            <View>
               <View style={styles.courseHeaderRow}>
                 <View style={styles.courseHeaderLeft}>
                   <Text
@@ -286,9 +291,7 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
                       styles.courseHeaderSub,
                       {color: theme.textSecondary},
                     ]}>
-                    {autoMode
-                      ? 'Auto-sorting by schedule'
-                      : 'Manual folder, week and day'}
+                    {autoMode ? 'Auto-sorting by schedule' : 'Manual folders'}
                   </Text>
                 </View>
                 <View
@@ -314,26 +317,61 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
                   />
                 </View>
               </View>
-            ) : (
-              <SectionHeader
-                title="Custom Folders"
-                subtitle="Projects, lab manuals and personal notes"
-                actionLabel="Add Folder"
-                actionIcon="plus"
-                onActionPress={openAddFolderModal}
-              />
-            )
+              {!autoMode && (
+                <Pressable
+                  onPress={openAddFolderModal}
+                  style={({pressed}) => [
+                    styles.manualAddBtn,
+                    {
+                      backgroundColor: theme.surface,
+                      borderColor: theme.border,
+                      opacity: pressed ? 0.75 : 1,
+                    },
+                  ]}>
+                  <Icon
+                    name="folder-plus-outline"
+                    size={18}
+                    color={theme.textPrimary}
+                  />
+                  <Text
+                    style={[
+                      styles.manualAddBtnText,
+                      {color: theme.textPrimary},
+                    ]}>
+                    Add Folder
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          ) : folders.length > 0 ? (
+            <SectionHeader
+              title="Custom Folders"
+              subtitle="Projects, lab manuals and personal notes"
+              actionLabel="Add Folder"
+              actionIcon="plus"
+              onActionPress={openAddFolderModal}
+            />
           ) : undefined
         }
         ListEmptyComponent={
           isCourseMode ? (
-            <EmptyState
-              icon="folder-outline"
-              title="No course folders yet."
-              description="Upload your weekly class routine to automatically create folders for every course."
-              actionLabel="Upload Routine"
-              onActionPress={() => navigation.navigate('UploadRoutine')}
-            />
+            autoMode ? (
+              <EmptyState
+                icon="folder-outline"
+                title="No course folders yet."
+                description="Upload your weekly class routine to automatically create folders for every course."
+                actionLabel="Upload Routine"
+                onActionPress={() => navigation.navigate('UploadRoutine')}
+              />
+            ) : (
+              <EmptyState
+                icon="folder-plus-outline"
+                title="No folders yet."
+                description="Add a folder to organize weeks, days, and files manually."
+                actionLabel="Add Folder"
+                onActionPress={openAddFolderModal}
+              />
+            )
           ) : (
             <EmptyState
               icon="folder-plus-outline"
@@ -357,6 +395,11 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
                 })
               }
               onLongPress={() => confirmDeleteFolder(item)}
+              onDelete={
+                isCourseMode && !autoMode
+                  ? () => confirmDeleteFolder(item)
+                  : undefined
+              }
             />
           ) : (
             <View style={styles.gridSpacer} />
@@ -381,7 +424,7 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
         />
       )}
 
-      {!isCourseMode && (
+      {(!isCourseMode || !autoMode) && (
         <Modal
           visible={addFolderVisible}
           transparent
@@ -401,7 +444,11 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
               <TextInput
                 value={newFolderName}
                 onChangeText={setNewFolderName}
-                placeholder="For example, Projects or Lab Manuals"
+                placeholder={
+                  isCourseMode
+                    ? 'For example, Physics or CS101'
+                    : 'For example, Projects or Lab Manuals'
+                }
                 placeholderTextColor={theme.textMuted}
                 autoFocus
                 returnKeyType="done"
@@ -415,25 +462,37 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
                   },
                 ]}
               />
-              <Text style={[styles.colorLabel, {color: theme.textSecondary}]}>
-                Folder Type
-              </Text>
-              <View style={styles.layoutPickerWrap}>
-                <SegmentedControl
-                  value={newFolderLayout}
-                  onChange={setNewFolderLayout}
-                  options={[
-                    {key: 'normal', label: 'Normal', icon: 'file-outline'},
-                    {key: 'course', label: 'Course', icon: 'school-outline'},
-                  ]}
-                />
-                <Text
-                  style={[styles.layoutHint, {color: theme.textSecondary}]}>
-                  {newFolderLayout === 'normal'
-                    ? 'Direct list of PDFs and photos in order.'
-                    : 'Week and date folders with Master PDF and Daily Summary.'}
-                </Text>
-              </View>
+              {!isCourseMode && (
+                <>
+                  <Text
+                    style={[styles.colorLabel, {color: theme.textSecondary}]}>
+                    Folder Type
+                  </Text>
+                  <View style={styles.layoutPickerWrap}>
+                    <SegmentedControl
+                      value={newFolderLayout}
+                      onChange={setNewFolderLayout}
+                      options={[
+                        {key: 'normal', label: 'Normal', icon: 'file-outline'},
+                        {
+                          key: 'course',
+                          label: 'Course',
+                          icon: 'school-outline',
+                        },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.layoutHint,
+                        {color: theme.textSecondary},
+                      ]}>
+                      {newFolderLayout === 'normal'
+                        ? 'Direct list of PDFs and photos in order.'
+                        : 'Week and date folders with Master PDF and Daily Summary.'}
+                    </Text>
+                  </View>
+                </>
+              )}
 
               <Text style={[styles.colorLabel, {color: theme.textSecondary}]}>
                 Icon Accent Colour
@@ -547,6 +606,20 @@ const styles = StyleSheet.create({
   },
   autoToggleText: {
     fontSize: 13,
+    fontWeight: '600',
+  },
+  manualAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: RADIUS.button,
+    borderWidth: 1,
+    marginBottom: 14,
+  },
+  manualAddBtnText: {
+    fontSize: 14,
     fontWeight: '600',
   },
   modalBackdrop: {

@@ -4,9 +4,13 @@ import {
   Alert,
   FlatList,
   Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
@@ -16,11 +20,14 @@ import {EmptyState, SavedPdfCard, SectionHeader} from '../components/ui';
 import {RADIUS, SPACING} from '../constants/colors';
 import {useAppTheme} from '../context/ThemeContext';
 import {
+  createManualDate,
+  deleteDateFolder,
   deleteGeneratedPdf,
   deleteWeekFolder,
   getDatesForWeek,
   getGeneratedPdfsForWeek,
   getResourcesForWeek,
+  getSetting,
   SavedGeneratedPdf,
   saveGeneratedPdf,
 } from '../db/database';
@@ -44,14 +51,19 @@ export const WeekDetailScreen: React.FC<Props> = ({route, navigation}) => {
   const [dates, setDates] = useState<DateFolderGroup[]>([]);
   const [savedPdfs, setSavedPdfs] = useState<SavedGeneratedPdf[]>([]);
   const [exporting, setExporting] = useState(false);
+  const [manualMode, setManualMode] = useState(false);
+  const [addDayVisible, setAddDayVisible] = useState(false);
+  const [newDateKey, setNewDateKey] = useState(toDateKey(new Date()));
 
   const loadDates = useCallback(async () => {
-    const [data, pdfs] = await Promise.all([
+    const [data, pdfs, savedAuto] = await Promise.all([
       getDatesForWeek(courseId, weekNumber),
       getGeneratedPdfsForWeek(courseId, weekNumber),
+      getSetting('auto_sort_enabled'),
     ]);
     setDates(data);
     setSavedPdfs(pdfs);
+    setManualMode(savedAuto === '0');
   }, [courseId, weekNumber]);
 
   useFocusEffect(
@@ -165,6 +177,46 @@ export const WeekDetailScreen: React.FC<Props> = ({route, navigation}) => {
     0,
   );
 
+  const openAddDayModal = () => {
+    setNewDateKey(toDateKey(new Date()));
+    setAddDayVisible(true);
+  };
+
+  const setPresetDay = (offsetDays: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    setNewDateKey(toDateKey(d));
+  };
+
+  const handleCreateDay = async () => {
+    const trimmed = newDateKey.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      Alert.alert('Invalid Date', 'Please use YYYY-MM-DD format (for example, 2026-12-12).');
+      return;
+    }
+    await createManualDate(courseId, weekNumber, trimmed, weekLabel);
+    setAddDayVisible(false);
+    await loadDates();
+  };
+
+  const handleDeleteDay = (day: DateFolderGroup) => {
+    Alert.alert(
+      'Delete Day Folder',
+      `Remove "${formatDateKeyFriendly(day.dateKey)}" and all files inside it?`,
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteDateFolder(courseId, weekNumber, day.dateKey);
+            await loadDates();
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <View style={[styles.container, {backgroundColor: theme.background}]}>
       <FlatList
@@ -175,18 +227,27 @@ export const WeekDetailScreen: React.FC<Props> = ({route, navigation}) => {
         ListHeaderComponent={
           dates.length > 0 ? (
             <SectionHeader
-              title="Date Folders"
+              title="Day Folders"
               subtitle={`${courseName} • ${totalFiles} ${
                 totalFiles === 1 ? 'file' : 'files'
               }`}
+              actionLabel={manualMode ? 'Add Day' : undefined}
+              actionIcon={manualMode ? 'plus' : undefined}
+              onActionPress={manualMode ? openAddDayModal : undefined}
             />
           ) : undefined
         }
         ListEmptyComponent={
           <EmptyState
             icon="calendar-blank-outline"
-            title="No date folders in this week."
-            description="Add lecture photos or PDFs from the course folder to populate this week."
+            title="No day folders in this week."
+            description={
+              manualMode
+                ? 'Add a day folder to save photos and PDFs manually.'
+                : 'Add lecture photos or PDFs from the course folder to populate this week.'
+            }
+            actionLabel={manualMode ? 'Add Day' : undefined}
+            onActionPress={manualMode ? openAddDayModal : undefined}
           />
         }
         ListFooterComponent={
@@ -331,11 +392,110 @@ export const WeekDetailScreen: React.FC<Props> = ({route, navigation}) => {
                   • {item.pdfCount} {item.pdfCount === 1 ? 'PDF' : 'PDFs'}
                 </Text>
               </View>
+              {manualMode && (
+                <Pressable
+                  onPress={() => handleDeleteDay(item)}
+                  hitSlop={10}
+                  style={({pressed}) => [
+                    styles.inlineDeleteBtn,
+                    {opacity: pressed ? 0.5 : 1},
+                  ]}>
+                  <Icon
+                    name="trash-can-outline"
+                    size={18}
+                    color={theme.textMuted}
+                  />
+                </Pressable>
+              )}
               <Icon name="chevron-right" size={18} color={theme.textMuted} />
             </Pressable>
           );
         }}
       />
+
+      <Modal
+        visible={addDayVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAddDayVisible(false)}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalCard,
+              {backgroundColor: theme.surface, borderColor: theme.border},
+            ]}>
+            <Text style={[styles.modalTitle, {color: theme.textPrimary}]}>
+              New Day Folder
+            </Text>
+            <View style={styles.presetRow}>
+              {[
+                {label: 'Yesterday', offset: -1},
+                {label: 'Today', offset: 0},
+                {label: 'Tomorrow', offset: 1},
+              ].map(preset => (
+                <Pressable
+                  key={preset.label}
+                  onPress={() => setPresetDay(preset.offset)}
+                  style={({pressed}) => [
+                    styles.presetChip,
+                    {
+                      backgroundColor: theme.surfaceMuted,
+                      borderColor: theme.border,
+                      opacity: pressed ? 0.7 : 1,
+                    },
+                  ]}>
+                  <Text
+                    style={[styles.presetChipText, {color: theme.textPrimary}]}>
+                    {preset.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={[styles.modalLabel, {color: theme.textSecondary}]}>
+              Date (YYYY-MM-DD)
+            </Text>
+            <TextInput
+              value={newDateKey}
+              onChangeText={setNewDateKey}
+              placeholder="2026-12-12"
+              placeholderTextColor={theme.textMuted}
+              returnKeyType="done"
+              onSubmitEditing={handleCreateDay}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                },
+              ]}
+            />
+            <View style={styles.modalActions}>
+              <Pressable
+                onPress={() => setAddDayVisible(false)}
+                style={[styles.modalCancelBtn, {borderColor: theme.border}]}>
+                <Text
+                  style={[styles.modalCancelText, {color: theme.textSecondary}]}>
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleCreateDay}
+                style={[styles.modalCreateBtn, {backgroundColor: theme.ink}]}>
+                <Text
+                  style={[
+                    styles.modalCreateText,
+                    {color: theme.isDark ? '#111111' : '#FFFFFF'},
+                  ]}>
+                  Create
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 };
@@ -348,6 +508,80 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.screen,
     paddingTop: 16,
     paddingBottom: 36,
+  },
+  inlineDeleteBtn: {
+    padding: 6,
+    marginRight: 4,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    borderRadius: RADIUS.card,
+    borderWidth: 1,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 14,
+  },
+  presetRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  presetChip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  presetChipText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  modalLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginBottom: 6,
+  },
+  modalInput: {
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 15,
+    marginBottom: 14,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 4,
+  },
+  modalCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  modalCreateBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+  },
+  modalCreateText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   dateCard: {
     flexDirection: 'row',

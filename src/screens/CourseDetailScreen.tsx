@@ -3,9 +3,13 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
@@ -22,11 +26,14 @@ import {
 import {RADIUS, SPACING} from '../constants/colors';
 import {useAppTheme} from '../context/ThemeContext';
 import {
+  createManualWeek,
   deleteCourse,
   deleteGeneratedPdf,
   deleteResource,
+  deleteWeekFolder,
   getGeneratedPdfsForCourse,
   getResourcesForCourse,
+  getSetting,
   getWeeksForCourse,
   SavedGeneratedPdf,
   saveGeneratedPdf,
@@ -66,8 +73,14 @@ export const CourseDetailScreen: React.FC<Props> = ({route, navigation}) => {
   );
   const [savedPdfs, setSavedPdfs] = useState<SavedGeneratedPdf[]>([]);
   const [exporting, setExporting] = useState(false);
+  const [manualMode, setManualMode] = useState(false);
+  const [addWeekVisible, setAddWeekVisible] = useState(false);
+  const [newWeekNumber, setNewWeekNumber] = useState('1');
+  const [newWeekLabel, setNewWeekLabel] = useState('');
 
   const loadWeeks = useCallback(async () => {
+    const savedAuto = await getSetting('auto_sort_enabled');
+    setManualMode(savedAuto === '0');
     if (isNormalFolder) {
       const files = await getResourcesForCourse(courseId);
       setFlatResources([...files].reverse());
@@ -227,6 +240,44 @@ export const CourseDetailScreen: React.FC<Props> = ({route, navigation}) => {
     await loadWeeks();
   };
 
+  const openAddWeekModal = () => {
+    const maxWeek = weeks.reduce((m, w) => Math.max(m, w.weekNumber), 0);
+    const nextNum = maxWeek + 1;
+    setNewWeekNumber(String(nextNum));
+    setNewWeekLabel(`Week ${nextNum}`);
+    setAddWeekVisible(true);
+  };
+
+  const handleCreateWeek = async () => {
+    const parsed = parseInt(newWeekNumber.trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      Alert.alert('Invalid Week', 'Please enter a valid week number (1 or higher).');
+      return;
+    }
+    const label = newWeekLabel.trim() || `Week ${parsed}`;
+    await createManualWeek(courseId, parsed, label);
+    setAddWeekVisible(false);
+    await loadWeeks();
+  };
+
+  const handleDeleteWeek = (week: WeekFolderGroup) => {
+    Alert.alert(
+      'Delete Week Folder',
+      `Remove "${week.weekLabel}" and all files inside it?`,
+      [
+        {text: 'Cancel', style: 'cancel'},
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteWeekFolder(courseId, week.weekNumber);
+            await loadWeeks();
+          },
+        },
+      ],
+    );
+  };
+
   const totalFiles = weeks.reduce(
     (sum, w) => sum + w.photoCount + w.pdfCount,
     0,
@@ -296,15 +347,17 @@ export const CourseDetailScreen: React.FC<Props> = ({route, navigation}) => {
 
   return (
     <View style={[styles.container, {backgroundColor: theme.background}]}>
-      <View style={styles.captureWrap}>
-        <CaptureActionBar
-          onTakePhoto={() =>
-            navigation.navigate('Camera', {preselectedCourseId: courseId})
-          }
-          onPickGallery={handleImportGallery}
-          onImportPdf={handleImportPdf}
-        />
-      </View>
+      {!manualMode && (
+        <View style={styles.captureWrap}>
+          <CaptureActionBar
+            onTakePhoto={() =>
+              navigation.navigate('Camera', {preselectedCourseId: courseId})
+            }
+            onPickGallery={handleImportGallery}
+            onImportPdf={handleImportPdf}
+          />
+        </View>
+      )}
 
       <FlatList
         data={weeks}
@@ -318,6 +371,9 @@ export const CourseDetailScreen: React.FC<Props> = ({route, navigation}) => {
               subtitle={`${weeks.length} ${
                 weeks.length === 1 ? 'week' : 'weeks'
               } • ${totalFiles} ${totalFiles === 1 ? 'file' : 'files'}`}
+              actionLabel={manualMode ? 'Add Week' : undefined}
+              actionIcon={manualMode ? 'plus' : undefined}
+              onActionPress={manualMode ? openAddWeekModal : undefined}
             />
           ) : undefined
         }
@@ -325,7 +381,13 @@ export const CourseDetailScreen: React.FC<Props> = ({route, navigation}) => {
           <EmptyState
             icon="folder-clock-outline"
             title="No week folders yet."
-            description="Take a photo, import from gallery, or add a PDF document to start organizing this folder by week and date."
+            description={
+              manualMode
+                ? 'Add a week folder to organize days and files manually.'
+                : 'Take a photo, import from gallery, or add a PDF document to start organizing this folder by week and date.'
+            }
+            actionLabel={manualMode ? 'Add Week' : undefined}
+            onActionPress={manualMode ? openAddWeekModal : undefined}
           />
         }
         ListFooterComponent={
@@ -448,15 +510,115 @@ export const CourseDetailScreen: React.FC<Props> = ({route, navigation}) => {
                 {item.weekLabel}
               </Text>
               <Text style={[styles.weekMeta, {color: theme.textSecondary}]}>
-                {item.dateCount} {item.dateCount === 1 ? 'date' : 'dates'} •{' '}
+                {item.dateCount} {item.dateCount === 1 ? 'day' : 'days'} •{' '}
                 {item.photoCount} {item.photoCount === 1 ? 'photo' : 'photos'} •{' '}
                 {item.pdfCount} {item.pdfCount === 1 ? 'PDF' : 'PDFs'}
               </Text>
             </View>
+            {manualMode && (
+              <Pressable
+                onPress={() => handleDeleteWeek(item)}
+                hitSlop={10}
+                style={({pressed}) => [
+                  styles.inlineDeleteBtn,
+                  {opacity: pressed ? 0.5 : 1},
+                ]}>
+                <Icon
+                  name="trash-can-outline"
+                  size={18}
+                  color={theme.textMuted}
+                />
+              </Pressable>
+            )}
             <Icon name="chevron-right" size={18} color={theme.textMuted} />
           </Pressable>
         )}
       />
+
+      <Modal
+        visible={addWeekVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAddWeekVisible(false)}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}>
+          <View
+            style={[
+              styles.modalCard,
+              {backgroundColor: theme.surface, borderColor: theme.border},
+            ]}>
+            <Text style={[styles.modalTitle, {color: theme.textPrimary}]}>
+              New Week Folder
+            </Text>
+            <Text style={[styles.modalLabel, {color: theme.textSecondary}]}>
+              Week Number
+            </Text>
+            <TextInput
+              value={newWeekNumber}
+              onChangeText={val => {
+                const digits = val.replace(/[^0-9]/g, '');
+                setNewWeekNumber(digits);
+                if (digits) {
+                  setNewWeekLabel(`Week ${digits}`);
+                }
+              }}
+              keyboardType="number-pad"
+              placeholder="1"
+              placeholderTextColor={theme.textMuted}
+              autoFocus
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                },
+              ]}
+            />
+            <Text style={[styles.modalLabel, {color: theme.textSecondary}]}>
+              Folder Name
+            </Text>
+            <TextInput
+              value={newWeekLabel}
+              onChangeText={setNewWeekLabel}
+              placeholder="Week 1"
+              placeholderTextColor={theme.textMuted}
+              returnKeyType="done"
+              onSubmitEditing={handleCreateWeek}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                  color: theme.textPrimary,
+                },
+              ]}
+            />
+            <View style={styles.modalActions}>
+              <Pressable
+                onPress={() => setAddWeekVisible(false)}
+                style={[styles.modalCancelBtn, {borderColor: theme.border}]}>
+                <Text
+                  style={[styles.modalCancelText, {color: theme.textSecondary}]}>
+                  Cancel
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleCreateWeek}
+                style={[styles.modalCreateBtn, {backgroundColor: theme.ink}]}>
+                <Text
+                  style={[
+                    styles.modalCreateText,
+                    {color: theme.isDark ? '#111111' : '#FFFFFF'},
+                  ]}>
+                  Create
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 };
@@ -501,6 +663,64 @@ const styles = StyleSheet.create({
   weekMeta: {
     fontSize: 12,
     marginTop: 3,
+  },
+  inlineDeleteBtn: {
+    padding: 6,
+    marginRight: 4,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  modalCard: {
+    borderRadius: RADIUS.card,
+    borderWidth: 1,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 14,
+  },
+  modalLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginBottom: 6,
+  },
+  modalInput: {
+    borderWidth: 1,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    fontSize: 15,
+    marginBottom: 14,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 4,
+  },
+  modalCancelBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  modalCreateBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: RADIUS.sm,
+  },
+  modalCreateText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   footerSections: {
     marginTop: 18,
