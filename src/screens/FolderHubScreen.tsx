@@ -574,6 +574,7 @@ const styles = StyleSheet.create({
   },
   gridSpacer: {
     flex: 1,
+    flexBasis: 0,
   },
   courseHeaderRow: {
     flexDirection: 'row',

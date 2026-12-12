@@ -46,7 +46,14 @@ export const CourseFolderCard: React.FC<Props> = ({
       ]}>
       <View style={styles.topRow}>
         <View
-          style={[styles.iconBadge, {backgroundColor: `${course.color}18`}]}>
+          style={[
+            styles.iconBadge,
+            {
+              backgroundColor: theme.isDark
+                ? `${course.color}24`
+                : `${course.color}16`,
+            },
+          ]}>
           <Icon name="folder-outline" size={20} color={course.color} />
         </View>
         {onDelete ? (
@@ -64,7 +71,7 @@ export const CourseFolderCard: React.FC<Props> = ({
       <View style={styles.body}>
         <Text
           style={[styles.name, {color: theme.textPrimary}]}
-          numberOfLines={2}>
+          numberOfLines={1}>
           {course.name}
         </Text>
         <Text
@@ -74,14 +81,24 @@ export const CourseFolderCard: React.FC<Props> = ({
         </Text>
       </View>
 
-      {course.weekCount > 0 || totalFiles > 0 ? (
-        <View style={styles.footerRow}>
-          <View style={[styles.accentDot, {backgroundColor: course.color}]} />
+      <View style={styles.footerRow}>
+        {course.weekCount > 0 || totalFiles > 0 ? (
+          <>
+            <View style={[styles.accentDot, {backgroundColor: course.color}]} />
+            <Text style={[styles.footerText, {color: theme.textMuted}]}>
+              {course.weekCount > 0
+                ? `${course.weekCount} ${
+                    course.weekCount === 1 ? 'week' : 'weeks'
+                  }`
+                : `${totalFiles} ${totalFiles === 1 ? 'file' : 'files'}`}
+            </Text>
+          </>
+        ) : (
           <Text style={[styles.footerText, {color: theme.textMuted}]}>
-            {course.weekCount} {course.weekCount === 1 ? 'week' : 'weeks'}
+            Empty
           </Text>
-        </View>
-      ) : null}
+        )}
+      </View>
     </Pressable>
   );
 };
@@ -89,17 +106,17 @@ export const CourseFolderCard: React.FC<Props> = ({
 const styles = StyleSheet.create({
   card: {
     flex: 1,
+    flexBasis: 0,
     borderRadius: RADIUS.card,
     borderWidth: 1,
-    padding: 16,
-    minHeight: 132,
+    padding: 15,
+    height: 142,
     justifyContent: 'space-between',
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 14,
   },
   iconBadge: {
     width: 38,
@@ -109,24 +126,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   body: {
-    flex: 1,
-    justifyContent: 'flex-end',
+    marginTop: 12,
   },
   name: {
     fontSize: 16,
     fontWeight: '600',
-    lineHeight: 21,
+    lineHeight: 20,
     letterSpacing: -0.2,
   },
   meta: {
     fontSize: 12,
-    marginTop: 4,
+    marginTop: 3,
   },
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     marginTop: 10,
+    height: 16,
   },
   accentDot: {
     width: 6,
