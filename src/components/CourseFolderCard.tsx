@@ -105,8 +105,7 @@ export const CourseFolderCard: React.FC<Props> = ({
 
 const styles = StyleSheet.create({
   card: {
-    flex: 1,
-    flexBasis: 0,
+    width: '100%',
     borderRadius: RADIUS.card,
     borderWidth: 1,
     padding: 15,

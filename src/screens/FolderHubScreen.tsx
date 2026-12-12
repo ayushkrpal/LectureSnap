@@ -382,29 +382,29 @@ export const FolderHubScreen: React.FC<Props> = ({route, navigation}) => {
             />
           )
         }
-        renderItem={({item}) =>
-          item ? (
-            <CourseFolderCard
-              course={item}
-              onPress={() =>
-                navigation.navigate('CourseDetail', {
-                  courseId: item.id,
-                  courseName: item.name,
-                  courseColor: item.color,
-                  folderLayout: item.folderLayout ?? 'course',
-                })
-              }
-              onLongPress={() => confirmDeleteFolder(item)}
-              onDelete={
-                isCourseMode && !autoMode
-                  ? () => confirmDeleteFolder(item)
-                  : undefined
-              }
-            />
-          ) : (
-            <View style={styles.gridSpacer} />
-          )
-        }
+        renderItem={({item}) => (
+          <View style={styles.gridCell}>
+            {item ? (
+              <CourseFolderCard
+                course={item}
+                onPress={() =>
+                  navigation.navigate('CourseDetail', {
+                    courseId: item.id,
+                    courseName: item.name,
+                    courseColor: item.color,
+                    folderLayout: item.folderLayout ?? 'course',
+                  })
+                }
+                onLongPress={() => confirmDeleteFolder(item)}
+                onDelete={
+                  isCourseMode && !autoMode
+                    ? () => confirmDeleteFolder(item)
+                    : undefined
+                }
+              />
+            ) : null}
+          </View>
+        )}
       />
 
       {isCourseMode && (
@@ -572,9 +572,8 @@ const styles = StyleSheet.create({
     gap: 12,
     marginBottom: 12,
   },
-  gridSpacer: {
+  gridCell: {
     flex: 1,
-    flexBasis: 0,
   },
   courseHeaderRow: {
     flexDirection: 'row',
