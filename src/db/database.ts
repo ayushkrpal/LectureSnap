@@ -457,6 +457,125 @@ export async function getTimetableSlotsWithCourse(): Promise<
   return slots;
 }
 
+export async function findClashingSlot(
+  dayOfWeek: number,
+  startMinutes: number,
+  endMinutes: number,
+  excludeSlotId?: number,
+): Promise<TimetableSlotWithCourse | null> {
+  const db = await getDb();
+  const params: Array<number> = [dayOfWeek, endMinutes, startMinutes];
+  const excludeClause = excludeSlotId !== undefined ? 'AND t.id != ?' : '';
+  if (excludeSlotId !== undefined) {
+    params.push(excludeSlotId);
+  }
+  const [res] = await db.executeSql(
+    `SELECT
+       t.id,
+       t.course_id,
+       t.day_of_week,
+       t.start_minutes,
+       t.end_minutes,
+       t.room,
+       c.name AS course_name,
+       c.color AS course_color
+     FROM timetable_slots t
+     INNER JOIN courses c ON c.id = t.course_id
+     WHERE t.day_of_week = ?
+       AND t.start_minutes < ?
+       AND t.end_minutes > ?
+       ${excludeClause}
+     ORDER BY t.start_minutes ASC
+     LIMIT 1;`,
+    params,
+  );
+  if (res.rows.length === 0) {
+    return null;
+  }
+  const row = res.rows.item(0);
+  return {
+    id: row.id,
+    courseId: row.course_id,
+    dayOfWeek: row.day_of_week,
+    startMinutes: row.start_minutes,
+    endMinutes: row.end_minutes,
+    room: row.room ?? '',
+    courseName: row.course_name,
+    courseColor: row.course_color,
+  };
+}
+
+export type SlotMutationResult =
+  | {ok: true; slotId: number}
+  | {ok: false; clash: TimetableSlotWithCourse};
+
+export async function addTimetableSlot(params: {
+  courseId: number;
+  dayOfWeek: number;
+  startMinutes: number;
+  endMinutes: number;
+  room?: string;
+}): Promise<SlotMutationResult> {
+  const clash = await findClashingSlot(
+    params.dayOfWeek,
+    params.startMinutes,
+    params.endMinutes,
+  );
+  if (clash) {
+    return {ok: false, clash};
+  }
+  const db = await getDb();
+  const [res] = await db.executeSql(
+    `INSERT INTO timetable_slots (course_id, day_of_week, start_minutes, end_minutes, room)
+     VALUES (?, ?, ?, ?, ?);`,
+    [
+      params.courseId,
+      params.dayOfWeek,
+      params.startMinutes,
+      params.endMinutes,
+      (params.room ?? '').trim(),
+    ],
+  );
+  return {ok: true, slotId: res.insertId};
+}
+
+export async function updateTimetableSlot(params: {
+  slotId: number;
+  dayOfWeek: number;
+  startMinutes: number;
+  endMinutes: number;
+  room?: string;
+}): Promise<SlotMutationResult> {
+  const clash = await findClashingSlot(
+    params.dayOfWeek,
+    params.startMinutes,
+    params.endMinutes,
+    params.slotId,
+  );
+  if (clash) {
+    return {ok: false, clash};
+  }
+  const db = await getDb();
+  await db.executeSql(
+    `UPDATE timetable_slots
+     SET day_of_week = ?, start_minutes = ?, end_minutes = ?, room = ?
+     WHERE id = ?;`,
+    [
+      params.dayOfWeek,
+      params.startMinutes,
+      params.endMinutes,
+      (params.room ?? '').trim(),
+      params.slotId,
+    ],
+  );
+  return {ok: true, slotId: params.slotId};
+}
+
+export async function deleteTimetableSlot(slotId: number): Promise<void> {
+  const db = await getDb();
+  await db.executeSql('DELETE FROM timetable_slots WHERE id = ?;', [slotId]);
+}
+
 // ---------- Resources (Photos + PDFs) ----------
 
 export interface AddResourceParams {

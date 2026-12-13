@@ -14,6 +14,7 @@ import {
 import {useFocusEffect, useNavigation} from '@react-navigation/native';
 import {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import {CourseSlotsModal} from '../components/CourseSlotsModal';
 import {
   EmptyState,
   ProgressBar,
@@ -61,6 +62,8 @@ export const HomeScreen: React.FC = () => {
   const [rollNumber, setRollNumber] = useState<string>('24MI3FP34');
   const [rollModalVisible, setRollModalVisible] = useState(false);
   const [rollDraft, setRollDraft] = useState('');
+  const [selectedSlotCourse, setSelectedSlotCourse] =
+    useState<CourseWithStats | null>(null);
 
   const loadData = useCallback(async () => {
     const semStart = await getOrInitSemesterStartDate();
@@ -466,13 +469,7 @@ export const HomeScreen: React.FC = () => {
 
             return (
               <Pressable
-                onPress={() =>
-                  navigation.navigate('CourseDetail', {
-                    courseId: item.id,
-                    courseName: item.name,
-                    courseColor: item.color,
-                  })
-                }
+                onPress={() => setSelectedSlotCourse(item)}
                 style={({pressed}) => [
                   styles.attendanceCard,
                   {
@@ -560,6 +557,14 @@ export const HomeScreen: React.FC = () => {
           }}
         />
       )}
+
+      {/* Timetable Slots Editor Modal */}
+      <CourseSlotsModal
+        course={selectedSlotCourse}
+        visible={selectedSlotCourse !== null}
+        onClose={() => setSelectedSlotCourse(null)}
+        onChanged={loadData}
+      />
 
       {/* Quick Roll Number Editor Modal */}
       <Modal
