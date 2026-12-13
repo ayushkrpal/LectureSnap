@@ -46,7 +46,7 @@ export interface ScannedPdfResult {
   pageCount: number;
 }
 
-export const CAMSCANNER_FOLDER_NAME = 'CamScanner';
+export const CAMSCANNER_FOLDER_NAME = 'Scan';
 
 function isPngBytes(bytes: Uint8Array): boolean {
   return (

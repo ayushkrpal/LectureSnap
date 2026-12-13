@@ -208,7 +208,10 @@ async function ensureCategoryColumn(db: SQLiteDatabase): Promise<void> {
     );
   }
   await db.executeSql(
-    "UPDATE courses SET category = 'other', folder_layout = 'normal' WHERE LOWER(name) = 'camscanner';",
+    "UPDATE courses SET name = 'Scan', category = 'other', folder_layout = 'normal' WHERE LOWER(name) = 'camscanner' AND NOT EXISTS (SELECT 1 FROM courses WHERE LOWER(name) = 'scan');",
+  );
+  await db.executeSql(
+    "UPDATE courses SET category = 'other', folder_layout = 'normal' WHERE LOWER(name) = 'scan';",
   );
   categoryColumnChecked = true;
 }
@@ -318,7 +321,7 @@ export async function createCourse(
       return {...existing, category: 'course', folderLayout: 'course'};
     }
     if (
-      trimmed.toLowerCase() === 'camscanner' &&
+      trimmed.toLowerCase() === 'scan' &&
       existing.folderLayout !== 'normal'
     ) {
       await db.executeSql(

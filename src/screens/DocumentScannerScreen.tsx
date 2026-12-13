@@ -200,7 +200,7 @@ export const DocumentScannerScreen: React.FC<Props> = ({navigation}) => {
   const handleDeleteSavedScan = (item: CourseResource) => {
     Alert.alert(
       'Delete Scanned PDF',
-      `Remove "${item.title}" from the CamScanner folder?`,
+      `Remove "${item.title}" from the Scan folder?`,
       [
         {text: 'Cancel', style: 'cancel'},
         {
